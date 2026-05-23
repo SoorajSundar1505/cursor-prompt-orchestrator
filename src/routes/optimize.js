@@ -11,7 +11,7 @@ import { logger } from "../utils/logger.js";
 export async function optimizeHandler(req, res) {
   try {
     const { goal, mode } = parseOptimizeInput(req.body);
-    const result = await optimizePrompt({ goal, mode }, { source: "rest" });
+    const result = await optimizePrompt({ goal, mode }, { source: "cloud-api" });
 
     res.json({ success: true, result });
   } catch (err) {

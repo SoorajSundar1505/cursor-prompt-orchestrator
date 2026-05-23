@@ -1,90 +1,204 @@
-# promptgen — AI Prompt Infrastructure
+# cursor-prompt-orchestrator (promptgen)
 
-Reusable prompt optimization platform for **Cursor (MCP)**, **REST APIs**, **CLI**, and future agents.
-
-One shared service (`promptService`) powers every transport.
+Cloud-hosted AI prompt optimization API (**Railway**) with a lightweight **local MCP wrapper** for Cursor.
 
 ## Architecture
 
 ```
-                    ┌─────────────────────────┐
-                    │  services/promptService │
-                    │  optimizePrompt()       │
-                    └───────────┬─────────────┘
-                                │
-           ┌────────────────────┼────────────────────┐
-           ▼                    ▼                    ▼
-    MCP optimize_prompt   POST /optimize      (future CLI)
-    (Cursor, stdio)       (HTTP clients)
+Cursor Chat
+    │
+    ▼
+Local MCP wrapper (stdio)          ← npm run mcp  ·  no OpenAI key locally
+    │  optimize_prompt tool
+    ▼
+Railway Cloud API                  ← npm start / Railway deploy
+    │  POST /optimize
+    ▼
+OpenAI
+    │
+    ▼
+Enhanced prompt → Cursor agent implements code
+```
+
+```mermaid
+flowchart LR
+  A[Cursor Chat] --> B[Local MCP wrapper]
+  B -->|HTTP POST /optimize| C[Railway API]
+  C --> D[OpenAI]
+  D --> C
+  C --> B
+  B --> A
+  A --> E[Code generation]
 ```
 
 ## Project structure
 
 ```
 src/
-├── server.js                 # Entry: MCP stdio + Express REST
+├── api.js                    # Cloud API entry (Railway)
+├── mcp.js                    # Local MCP wrapper (Cursor)
+├── app.js                    # Express app
 ├── services/
-│   └── promptService.js      # Shared OpenAI optimization logic
+│   ├── promptService.js      # OpenAI logic (cloud only)
+│   └── apiClient.js          # HTTP client (MCP → Railway)
 ├── tools/
-│   └── optimizePrompt.js     # MCP tool handler
+│   └── optimizePrompt.js     # optimize_prompt handler
 ├── routes/
-│   └── optimize.js           # REST POST /optimize
+│   └── optimize.js           # POST /optimize
 └── utils/
-    ├── logger.js             # stderr logging (MCP-safe)
-    ├── validation.js         # Zod schemas + parseOptimizeInput
-    └── errors.js             # AppError / ValidationError
+    ├── logger.js
+    ├── validation.js
+    └── errors.js
+railway.json                  # Railway deploy config
 ```
 
-## Quick start
-
-```bash
-npm install
-cp .env.example .env
-# Edit .env — set OPENAI_API_KEY
-
-# REST API (recommended for curl / Postman)
-npm run api
-
-# MCP + REST (used by Cursor via mcp.json)
-npm run mcp
-```
-
-> **Important:** Use `npm run api` for REST testing. If you see `Cannot POST /optimize`,
-> an old process may still be on port 3000 — run `lsof -ti:3000 | xargs kill -9` then restart.
-
-## Environment variables
-
-| Variable         | Required | Default       | Description                |
-|------------------|----------|---------------|----------------------------|
-| `OPENAI_API_KEY` | yes      | —             | OpenAI API key             |
-| `OPENAI_MODEL`   | no       | `gpt-4o-mini` | Model for optimization     |
-| `PORT`           | no       | `3000`        | REST / health port         |
-
-## Prompt modes
-
-| Mode         | Use case |
-|--------------|----------|
-| `simple`     | Concise implementation prompts (~150–400 words) |
-| `standard`   | Balanced engineering prompts (default) |
-| `production` | Enterprise-grade: scalability, security, testing, ops |
+| Component | Runs on | OpenAI key? |
+|-----------|---------|-------------|
+| `src/api.js` | Railway / `npm run api` | Yes |
+| `src/mcp.js` | Your Mac (Cursor) | No — uses `API_BASE_URL` |
 
 ---
 
-## REST API
+## Environment variables
 
-### `GET /health`
+### Railway (cloud API)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `OPENAI_API_KEY` | yes | OpenAI API key |
+| `OPENAI_MODEL` | no | Default `gpt-4o-mini` |
+| `PORT` | no | Set automatically by Railway |
+
+### Local MCP wrapper (Cursor)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `API_BASE_URL` | yes | Railway public URL, e.g. `https://your-app.up.railway.app` |
+
+---
+
+## Railway deployment
+
+### 1. Push to GitHub
 
 ```bash
-curl http://localhost:3000/health
+git remote add origin https://github.com/SoorajSundar1505/cursor-prompt-orchestrator.git
+git push -u origin master
+```
+
+### 2. Create Railway project
+
+1. Go to [railway.app](https://railway.app) → **New Project**
+2. **Deploy from GitHub repo** → select `cursor-prompt-orchestrator`
+3. Railway detects Node.js via Nixpacks (`railway.json` sets `npm start`)
+
+### 3. Set variables
+
+In **Railway → your service → Variables**:
+
+```
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4o-mini
+```
+
+### 4. Generate public URL
+
+**Settings → Networking → Generate Domain**
+
+Example: `https://cursor-prompt-orchestrator-production.up.railway.app`
+
+### 5. Verify deployment
+
+```bash
+curl https://YOUR-RAILWAY-URL.up.railway.app/health
 ```
 
 ```json
 {
   "status": "ok",
-  "service": "promptgen",
-  "version": "2.0.0",
-  "transports": ["mcp-stdio", "rest"]
+  "service": "promptgen-api",
+  "version": "3.0.0",
+  "role": "cloud"
 }
+```
+
+```bash
+curl -X POST https://YOUR-RAILWAY-URL.up.railway.app/optimize \
+  -H "Content-Type: application/json" \
+  -d '{"goal":"Build auth system","mode":"standard"}'
+```
+
+---
+
+## Local development
+
+### Cloud API (local)
+
+```bash
+npm install
+cp .env.example .env
+# Set OPENAI_API_KEY in .env
+
+npm run api
+```
+
+### MCP wrapper (local, against local API)
+
+```bash
+# Terminal 1
+npm run api
+
+# .env or mcp.json
+API_BASE_URL=http://localhost:3000
+
+# Terminal 2 — test MCP starts
+npm run mcp
+```
+
+### MCP wrapper (against Railway)
+
+```bash
+API_BASE_URL=https://YOUR-RAILWAY-URL.up.railway.app npm run mcp
+```
+
+---
+
+## Cursor MCP configuration
+
+Edit `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "promptgen": {
+      "command": "node",
+      "args": ["/Users/suraj/Documents/promptGen/src/mcp.js"],
+      "cwd": "/Users/suraj/Documents/promptGen",
+      "env": {
+        "API_BASE_URL": "https://YOUR-RAILWAY-URL.up.railway.app"
+      }
+    }
+  }
+}
+```
+
+Reload Cursor: **Developer: Reload Window**
+
+### Use in Agent chat
+
+```
+Build JWT auth for this Express app.
+Call optimize_prompt with mode standard, then implement the ENHANCED INSTRUCTION in this same turn.
+```
+
+---
+
+## REST API reference
+
+### `GET /health`
+
+```bash
+curl http://localhost:3000/health
 ```
 
 ### `POST /optimize`
@@ -93,166 +207,66 @@ curl http://localhost:3000/health
 
 ```json
 {
-  "goal": "Build JWT auth system",
+  "goal": "Build auth system",
   "mode": "standard"
 }
 ```
 
-**Success response**
+**Response**
 
 ```json
 {
   "success": true,
-  "result": "Implement a production-ready JWT authentication system..."
+  "result": "1. Objective\n..."
 }
 ```
 
-**Validation error (400)**
-
-```json
-{
-  "success": false,
-  "error": "Invalid request",
-  "details": { "fieldErrors": {}, "formErrors": [] }
-}
-```
+**Modes:** `simple` | `standard` (default) | `production`
 
 ### curl examples
 
 ```bash
-# Standard mode (default)
-curl -s -X POST http://localhost:3000/optimize \
+# Local
+curl -X POST http://localhost:3000/optimize \
   -H "Content-Type: application/json" \
-  -d '{"goal":"Build JWT auth system","mode":"standard"}' | jq
+  -d '{"goal":"Build auth system","mode":"standard"}'
 
-# Simple — shorter prompt
-curl -s -X POST http://localhost:3000/optimize \
+# Railway
+curl -X POST https://YOUR-RAILWAY-URL.up.railway.app/optimize \
   -H "Content-Type: application/json" \
-  -d '{"goal":"Add health check endpoint","mode":"simple"}' | jq
-
-# Production — enterprise depth
-curl -s -X POST http://localhost:3000/optimize \
-  -H "Content-Type: application/json" \
-  -d '{"goal":"Build multi-tenant SaaS billing","mode":"production"}' | jq
-
-# Omit mode — defaults to standard
-curl -s -X POST http://localhost:3000/optimize \
-  -H "Content-Type: application/json" \
-  -d '{"goal":"Build JWT auth system"}' | jq
+  -d '{"goal":"Build auth system","mode":"production"}'
 ```
-
-> **Note:** Run `npm start` in a terminal for REST. Cursor MCP spawns the same process (stdio + REST on PORT).
-
----
-
-## MCP usage (Cursor)
-
-### 1. Configure `~/.cursor/mcp.json`
-
-```json
-{
-  "mcpServers": {
-    "promptgen": {
-      "command": "node",
-      "args": ["/absolute/path/to/promptGen/src/server.js"],
-      "cwd": "/absolute/path/to/promptGen",
-      "env": {
-        "OPENAI_MODEL": "gpt-4o-mini"
-      }
-    }
-  }
-}
-```
-
-Set `OPENAI_API_KEY` in `.env` (via `cwd`) or in the `env` block.
-
-### 2. Reload Cursor
-
-**Developer: Reload Window**
-
-### 3. Use in Agent chat
-
-```
-Build JWT auth with refresh tokens for this Express app.
-Call optimize_prompt with mode production, then implement the ENHANCED INSTRUCTION in this same turn.
-```
-
-### MCP tool input
-
-```json
-{
-  "goal": "Build JWT auth system",
-  "mode": "standard"
-}
-```
-
-| Field  | Type   | Default    | Description        |
-|--------|--------|------------|--------------------|
-| `goal` | string | required   | Engineering goal   |
-| `mode` | enum   | `standard` | `simple` \| `standard` \| `production` |
-
-### Expected flow
-
-```
-Cursor chat → optimize_prompt → promptService → OpenAI
-              → ENHANCED INSTRUCTION → Cursor implements code
-```
-
-If the agent stops at **Tool Result: Success**:
-
-```
-Continue — implement the ENHANCED INSTRUCTION from the last optimize_prompt result.
-```
-
-Copy `.cursor/rules/promptgen-mcp-flow.mdc` into target repos for consistent follow-through.
 
 ---
 
 ## npm scripts
 
-| Script          | Description                          |
-|-----------------|--------------------------------------|
-| `npm start` / `npm run api` | REST API only (use for curl) |
-| `npm run mcp`   | MCP + REST (Cursor `mcp.json`)       |
-| `npm run dev`   | REST with `--watch`                  |
-| `npm run health`| `curl` the health endpoint           |
+| Script | Description |
+|--------|-------------|
+| `npm start` | Cloud API (Railway start command) |
+| `npm run api` | Cloud API locally |
+| `npm run mcp` | Local MCP wrapper for Cursor |
+| `npm run dev` | Cloud API with watch |
+| `npm run dev:mcp` | MCP wrapper with watch |
 
 ---
 
 ## Logging
 
-All logs go to **stderr** (safe when Cursor uses stdio for MCP):
+All logs use **stderr** (MCP-safe).
 
-- Incoming `goal` preview + `mode`
-- Response timing (`durationMs`)
-- Source tag: `mcp` | `rest` | `service`
-
-Example:
-
-```
-[promptgen] incoming optimize request {"source":"rest","mode":"standard","goalLength":22,...}
-[promptgen] optimize complete {"source":"rest","mode":"standard","durationMs":1842}
-```
+| Event | Where |
+|-------|--------|
+| Incoming goal + mode | Cloud API & MCP |
+| OpenAI latency | Cloud (`promptService`) |
+| Railway API latency | MCP (`apiClient`) |
+| MCP tool calls | MCP wrapper |
 
 ---
 
-## Integration matrix
+## GitHub repository
 
-| Client        | How to connect                          |
-|---------------|-----------------------------------------|
-| Cursor        | `mcp.json` → `optimize_prompt` tool     |
-| HTTP / Postman| `POST http://localhost:3000/optimize`   |
-| curl / scripts| Same REST endpoint                      |
-| Future CLI    | Import `optimizePrompt` from service    |
-
-```javascript
-import { optimizePrompt } from "./src/services/promptService.js";
-
-const result = await optimizePrompt(
-  { goal: "Build JWT auth", mode: "production" },
-  { source: "cli" }
-);
-```
+https://github.com/SoorajSundar1505/cursor-prompt-orchestrator
 
 ---
 

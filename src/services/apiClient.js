@@ -1,0 +1,144 @@
+/**
+ * HTTP client for the cloud prompt optimization API (Railway).
+ * Used by the local MCP wrapper — does not call OpenAI directly.
+ */
+
+import { logger } from "../utils/logger.js";
+
+const DEFAULT_RETRIES = 3;
+const RETRY_DELAY_MS = 500;
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+
+export class ApiClientError extends Error {
+  constructor(message, { statusCode, body } = {}) {
+    super(message);
+    this.name = "ApiClientError";
+    this.statusCode = statusCode;
+    this.body = body;
+  }
+}
+
+function getBaseUrl() {
+  const base = process.env.API_BASE_URL?.trim().replace(/\/$/, "");
+  if (!base) {
+    throw new ApiClientError(
+      "API_BASE_URL is not set. Point it to your Railway deployment URL."
+    );
+  }
+  return base;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function parseJsonResponse(res) {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ApiClientError("Invalid JSON response from API", {
+      statusCode: res.status,
+      body: text,
+    });
+  }
+}
+
+/**
+ * POST /optimize on the cloud API.
+ *
+ * @param {{ goal: string, mode?: string }} params
+ * @returns {Promise<string>} Optimized prompt text
+ */
+export async function optimizeViaApi({ goal, mode }) {
+  const baseUrl = getBaseUrl();
+  const url = `${baseUrl}/optimize`;
+  const body = JSON.stringify({ goal, mode: mode ?? "standard" });
+
+  let lastError;
+
+  for (let attempt = 1; attempt <= DEFAULT_RETRIES; attempt++) {
+    const start = Date.now();
+
+    try {
+      logger.info("calling cloud API", {
+        url,
+        attempt,
+        mode: mode ?? "standard",
+        goalPreview: goal?.slice(0, 80),
+      });
+
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+
+      const latencyMs = Date.now() - start;
+      logger.logApiLatency(latencyMs, { status: res.status, attempt });
+
+      const data = await parseJsonResponse(res);
+
+      if (!res.ok) {
+        const message =
+          data.error || data.message || `API request failed (${res.status})`;
+
+        if (RETRYABLE_STATUS.has(res.status) && attempt < DEFAULT_RETRIES) {
+          lastError = new ApiClientError(message, {
+            statusCode: res.status,
+            body: data,
+          });
+          await sleep(RETRY_DELAY_MS * attempt);
+          continue;
+        }
+
+        throw new ApiClientError(message, { statusCode: res.status, body: data });
+      }
+
+      if (!data.success || !data.result) {
+        throw new ApiClientError(
+          data.error || "API returned success=false or missing result",
+          { statusCode: res.status, body: data }
+        );
+      }
+
+      return data.result;
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (attempt < DEFAULT_RETRIES && err.statusCode && RETRYABLE_STATUS.has(err.statusCode)) {
+          lastError = err;
+          await sleep(RETRY_DELAY_MS * attempt);
+          continue;
+        }
+        throw err;
+      }
+
+      // Network / fetch errors
+      const latencyMs = Date.now() - start;
+      logger.error("cloud API network error", {
+        message: err.message,
+        latencyMs,
+        attempt,
+      });
+
+      lastError = new ApiClientError(`Network error: ${err.message}`);
+
+      if (attempt < DEFAULT_RETRIES) {
+        await sleep(RETRY_DELAY_MS * attempt);
+        continue;
+      }
+    }
+  }
+
+  throw lastError ?? new ApiClientError("Failed to reach cloud API");
+}
+
+/**
+ * GET /health — verify cloud API is reachable.
+ */
+export async function checkApiHealth() {
+  const baseUrl = getBaseUrl();
+  const res = await fetch(`${baseUrl}/health`);
+  return parseJsonResponse(res);
+}

@@ -1,14 +1,14 @@
 {
   "name": "promptgen",
-  "version": "2.0.0",
-  "description": "Reusable AI prompt infrastructure — MCP + REST — for Cursor and external clients",
+  "version": "3.0.0",
+  "description": "Cloud-hosted AI prompt API (Railway) + local MCP wrapper for Cursor",
   "type": "module",
   "scripts": {
     "start": "node src/api.js",
     "api": "node src/api.js",
-    "mcp": "node src/server.js",
+    "mcp": "node src/mcp.js",
     "dev": "node --watch src/api.js",
-    "dev:mcp": "node --watch src/server.js",
+    "dev:mcp": "node --watch src/mcp.js",
     "health": "curl -s http://localhost:3000/health",
     "optimize": "curl -s -X POST http://localhost:3000/optimize -H 'Content-Type: application/json' -d '{\"goal\":\"Build JWT auth system\",\"mode\":\"standard\"}'"
   },

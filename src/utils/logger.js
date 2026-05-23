@@ -26,8 +26,22 @@ export const logger = {
     });
   },
 
-  /** Log completion with elapsed milliseconds. */
+  /** Log OpenAI / service completion (cloud API). */
   logTiming(mode, durationMs, source = "unknown") {
     this.info("optimize complete", { source, mode, durationMs });
+  },
+
+  /** Log Railway / cloud API round-trip latency (MCP wrapper). */
+  logApiLatency(durationMs, meta = {}) {
+    this.info("cloud API latency", { durationMs, ...meta });
+  },
+
+  /** Log MCP tool invocation. */
+  logMcpToolCall(toolName, params) {
+    this.info("MCP tool call", {
+      tool: toolName,
+      mode: params?.mode ?? "standard",
+      goalPreview: params?.goal?.slice(0, 120),
+    });
   },
 };

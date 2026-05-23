@@ -1,19 +1,20 @@
 /**
  * MCP tool: optimize_prompt
  *
- * Delegates to services/promptService.js — same logic as POST /optimize.
+ * Calls the cloud API via apiClient (Railway) — no direct OpenAI access.
  */
 
-import { optimizePrompt } from "../services/promptService.js";
+import { optimizeViaApi } from "../services/apiClient.js";
 import { mcpOptimizeSchema } from "../utils/validation.js";
+import { logger } from "../utils/logger.js";
 
 export const toolName = "optimize_prompt";
 
 export const toolDescription =
   "Step 1 of a two-step workflow. Call this FIRST when the user wants to build " +
   "or change software. Pass `goal` and optional `mode` (simple | standard | production). " +
-  "Returns an enhanced engineering instruction. You MUST then execute that instruction " +
-  "in the SAME conversation turn. Do NOT stop after tool success — implementation is required.";
+  "Calls the hosted promptgen API and returns an enhanced instruction. You MUST then " +
+  "execute that instruction in the SAME conversation turn. Do NOT stop after tool success.";
 
 export const toolSchema = mcpOptimizeSchema;
 
@@ -42,16 +43,20 @@ ${enhancedInstruction}`;
  * @param {{ goal: string, mode?: string }} params
  */
 export async function handleOptimizePrompt({ goal, mode }) {
-  const enhancedInstruction = await optimizePrompt(
-    { goal, mode },
-    { source: "mcp" }
-  );
+  const normalizedMode = mode ?? "standard";
+
+  logger.logRequest(goal, normalizedMode, "mcp");
+
+  const enhancedInstruction = await optimizeViaApi({
+    goal,
+    mode: normalizedMode,
+  });
 
   return {
     content: [
       {
         type: "text",
-        text: formatExecutionResult(goal, mode ?? "standard", enhancedInstruction),
+        text: formatExecutionResult(goal, normalizedMode, enhancedInstruction),
       },
     ],
   };

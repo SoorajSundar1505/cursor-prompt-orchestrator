@@ -1,5 +1,6 @@
 /**
- * Shared Express application — used by REST-only (api.js) and MCP+REST (server.js).
+ * Cloud REST API (Express) — deployed to Railway.
+ * OpenAI calls happen only here via promptService.
  */
 
 import express from "express";
@@ -12,16 +13,14 @@ export function createApp() {
   app.get("/health", (_req, res) => {
     res.json({
       status: "ok",
-      service: "promptgen",
-      version: "2.0.0",
+      service: "promptgen-api",
+      version: "3.0.0",
+      role: "cloud",
       transports: ["rest"],
     });
   });
 
-  // Explicit route (avoids router mount edge cases)
   app.post("/optimize", optimizeHandler);
-
-  // Router alias: POST /optimize/ also works
   app.use("/optimize", optimizeRouter);
 
   return app;
