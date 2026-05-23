@@ -1,0 +1,26 @@
+{
+  "name": "promptgen",
+  "version": "2.0.0",
+  "description": "Reusable AI prompt infrastructure — MCP + REST — for Cursor and external clients",
+  "type": "module",
+  "scripts": {
+    "start": "node src/api.js",
+    "api": "node src/api.js",
+    "mcp": "node src/server.js",
+    "dev": "node --watch src/api.js",
+    "dev:mcp": "node --watch src/server.js",
+    "health": "curl -s http://localhost:3000/health",
+    "optimize": "curl -s -X POST http://localhost:3000/optimize -H 'Content-Type: application/json' -d '{\"goal\":\"Build JWT auth system\",\"mode\":\"standard\"}'"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "dotenv": "^16.5.0",
+    "express": "^5.2.1",
+    "openai": "^4.104.0",
+    "zod": "^3.25.76"
+  }
+}

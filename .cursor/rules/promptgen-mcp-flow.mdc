@@ -1,0 +1,15 @@
+---
+description: After promptgen optimize_prompt runs, implement the enhanced instruction in the same turn
+alwaysApply: true
+---
+
+# promptgen MCP — execute after optimize
+
+When the **promptgen** MCP server is enabled and the user asks to build or implement something:
+
+1. Call **`optimize_prompt`** with `{ "goal": "<user intent>" }`.
+2. When the tool returns, find the section **`--- ENHANCED INSTRUCTION ---`**.
+3. **In the same chat turn**, implement that instruction in the workspace (files, wiring, tests as specified).
+4. Do **not** stop at "Tool Result: Success" — that only means the prompt was generated.
+
+If the user message is already a detailed spec, you may still call `optimize_prompt` when they explicitly want optimization first; otherwise follow their wording.
