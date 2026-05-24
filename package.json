@@ -10,7 +10,7 @@
     "dev": "node --watch src/api.js",
     "dev:mcp": "node --watch src/mcp.js",
     "health": "curl -s http://localhost:3000/health",
-    "optimize": "curl -s -X POST http://localhost:3000/optimize -H 'Content-Type: application/json' -d '{\"goal\":\"Build JWT auth system\",\"mode\":\"standard\"}'"
+    "plan": "curl -s -X POST http://localhost:3000/plan -H 'Content-Type: application/json' -d '{\"goal\":\"Build JWT auth system with refresh tokens\"}'"
   },
   "engines": {
     "node": ">=18"

@@ -44,4 +44,29 @@ export const logger = {
       goalPreview: params?.goal?.slice(0, 120),
     });
   },
+
+  /** Log incoming planner request. */
+  logPlanRequest(goal, source = "unknown") {
+    this.info("incoming plan request", {
+      source,
+      goalLength: goal?.length ?? 0,
+      goalPreview: goal?.slice(0, 120),
+    });
+  },
+
+  /** Log generated plan summary and latency. */
+  logPlanGenerated(plan, dependencyGraph, durationMs, source = "unknown") {
+    this.info("plan generated", {
+      source,
+      goal: plan.goal,
+      taskCount: plan.tasks.length,
+      durationMs,
+      dependencyGraph,
+    });
+  },
+
+  /** Log planning latency (MCP cloud round-trip). */
+  logPlanningLatency(durationMs, meta = {}) {
+    this.info("planning latency", { durationMs, ...meta });
+  },
 };

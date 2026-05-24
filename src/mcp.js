@@ -1,10 +1,7 @@
 /**
  * Local MCP wrapper for Cursor (stdio only).
  *
- * Does NOT call OpenAI. Forwards optimize requests to the cloud API (Railway).
- *
- * Flow:
- *   Cursor → optimize_prompt → API_BASE_URL/optimize → OpenAI (on Railway) → result
+ * Forwards requests to the Railway cloud API — no direct OpenAI calls.
  */
 
 import dotenv from "dotenv";
@@ -14,55 +11,72 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import {
-  toolName,
-  toolDescription,
-  toolSchema,
+  toolName as optimizeToolName,
+  toolDescription as optimizeToolDescription,
+  toolSchema as optimizeToolSchema,
   handleOptimizePrompt,
 } from "./tools/optimizePrompt.js";
+import {
+  toolName as planToolName,
+  toolDescription as planToolDescription,
+  toolSchema as planToolSchema,
+  handlePlanTasks,
+} from "./tools/planTasks.js";
 import { logger } from "./utils/logger.js";
 
-const SERVER_INSTRUCTIONS = `promptgen MCP wrapper — cloud-backed workflow:
+const SERVER_INSTRUCTIONS = `promptgen MCP wrapper — cloud-backed orchestration:
 
-When the user asks to build, add, fix, or implement something:
-1. Call optimize_prompt with goal and optional mode (simple | standard | production).
-2. The tool calls the hosted Railway API and returns an ENHANCED INSTRUCTION.
-3. In the SAME response, implement that instruction in the codebase.
+Tools:
+1. plan_tasks — Decompose a goal into a dependency-aware task DAG (planning only).
+2. optimize_prompt — Turn a goal into an enhanced coding instruction, then implement it.
 
-Never treat "Tool Result: Success" as completion. Success means the prompt is ready; you must still write the code.`;
+Workflow for complex goals:
+- Call plan_tasks first to get the task graph.
+- Execute tasks in dependency order (parallelize where deps allow).
+- Use optimize_prompt per task when a detailed execution prompt is needed.
+
+Never treat tool success as completion — implement the work in the codebase.`;
 
 const server = new McpServer(
-  { name: "promptgen", version: "3.0.0" },
+  { name: "promptgen", version: "3.1.0" },
   { instructions: SERVER_INSTRUCTIONS }
 );
 
-server.registerTool(
-  toolName,
-  {
-    title: "Optimize prompt (then implement)",
-    description: toolDescription,
-    inputSchema: toolSchema,
-    annotations: {
-      title: "Optimize prompt",
-      readOnlyHint: false,
-    },
-  },
-  async (params) => {
-    logger.logMcpToolCall(toolName, params);
+function registerTool(name, config, handler) {
+  server.registerTool(name, config, async (params) => {
+    logger.logMcpToolCall(name, params);
     try {
-      return await handleOptimizePrompt(params);
+      return await handler(params);
     } catch (err) {
-      logger.error("MCP tool error", { message: err.message });
+      logger.error("MCP tool error", { tool: name, message: err.message });
       return {
-        content: [
-          {
-            type: "text",
-            text: `Error optimizing prompt: ${err.message}`,
-          },
-        ],
+        content: [{ type: "text", text: `Error in ${name}: ${err.message}` }],
         isError: true,
       };
     }
-  }
+  });
+}
+
+registerTool(
+  optimizeToolName,
+  {
+    title: "Optimize prompt (then implement)",
+    description: optimizeToolDescription,
+    inputSchema: optimizeToolSchema,
+    annotations: { title: "Optimize prompt", readOnlyHint: false },
+  },
+  handleOptimizePrompt
+);
+
+registerTool(
+  planToolName,
+  {
+    title: "Plan tasks (DAG)",
+    description: planToolDescription,
+    inputSchema: planToolSchema,
+    annotations: { title: "Plan tasks", readOnlyHint: true },
+  },
+  handlePlanTasks
 );
 
 const transport = new StdioServerTransport();
@@ -70,5 +84,6 @@ await server.connect(transport);
 
 logger.info("MCP wrapper ready", {
   transport: "stdio",
-  apiBaseUrl: process.env.API_BASE_URL || "(not set)",
+  apiBaseUrl: process.env.API_BASE_URL || "(Railway default)",
+  tools: [optimizeToolName, planToolName],
 });

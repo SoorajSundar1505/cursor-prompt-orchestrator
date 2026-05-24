@@ -5,6 +5,10 @@
 
 import { logger } from "../utils/logger.js";
 
+/** Production Railway backend — override with API_BASE_URL if needed. */
+export const DEFAULT_RAILWAY_API_URL =
+  "https://cursor-prompt-orchestrator-production.up.railway.app";
+
 const DEFAULT_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
@@ -19,12 +23,9 @@ export class ApiClientError extends Error {
 }
 
 function getBaseUrl() {
-  const base = process.env.API_BASE_URL?.trim().replace(/\/$/, "");
-  if (!base) {
-    throw new ApiClientError(
-      "API_BASE_URL is not set. Point it to your Railway deployment URL."
-    );
-  }
+  const base = (
+    process.env.API_BASE_URL?.trim() || DEFAULT_RAILWAY_API_URL
+  ).replace(/\/$/, "");
   return base;
 }
 
@@ -46,15 +47,15 @@ async function parseJsonResponse(res) {
 }
 
 /**
- * POST /optimize on the cloud API.
- *
- * @param {{ goal: string, mode?: string }} params
- * @returns {Promise<string>} Optimized prompt text
+ * Generic POST to cloud API with retries.
+ * @param {string} path - e.g. "/optimize" or "/plan"
+ * @param {object} payload
+ * @param {{ extract: (data: object) => unknown, label: string }} options
  */
-export async function optimizeViaApi({ goal, mode }) {
+async function postToCloudApi(path, payload, { extract, label }) {
   const baseUrl = getBaseUrl();
-  const url = `${baseUrl}/optimize`;
-  const body = JSON.stringify({ goal, mode: mode ?? "standard" });
+  const url = `${baseUrl}${path}`;
+  const body = JSON.stringify(payload);
 
   let lastError;
 
@@ -62,11 +63,10 @@ export async function optimizeViaApi({ goal, mode }) {
     const start = Date.now();
 
     try {
-      logger.info("calling cloud API", {
+      logger.info(`calling cloud API (${label})`, {
         url,
         attempt,
-        mode: mode ?? "standard",
-        goalPreview: goal?.slice(0, 80),
+        goalPreview: payload?.goal?.slice(0, 80),
       });
 
       const res = await fetch(url, {
@@ -76,7 +76,12 @@ export async function optimizeViaApi({ goal, mode }) {
       });
 
       const latencyMs = Date.now() - start;
-      logger.logApiLatency(latencyMs, { status: res.status, attempt });
+
+      if (label === "plan") {
+        logger.logPlanningLatency(latencyMs, { status: res.status, attempt });
+      } else {
+        logger.logApiLatency(latencyMs, { status: res.status, attempt });
+      }
 
       const data = await parseJsonResponse(res);
 
@@ -96,17 +101,14 @@ export async function optimizeViaApi({ goal, mode }) {
         throw new ApiClientError(message, { statusCode: res.status, body: data });
       }
 
-      if (!data.success || !data.result) {
-        throw new ApiClientError(
-          data.error || "API returned success=false or missing result",
-          { statusCode: res.status, body: data }
-        );
-      }
-
-      return data.result;
+      return extract(data);
     } catch (err) {
       if (err instanceof ApiClientError) {
-        if (attempt < DEFAULT_RETRIES && err.statusCode && RETRYABLE_STATUS.has(err.statusCode)) {
+        if (
+          attempt < DEFAULT_RETRIES &&
+          err.statusCode &&
+          RETRYABLE_STATUS.has(err.statusCode)
+        ) {
           lastError = err;
           await sleep(RETRY_DELAY_MS * attempt);
           continue;
@@ -114,9 +116,8 @@ export async function optimizeViaApi({ goal, mode }) {
         throw err;
       }
 
-      // Network / fetch errors
       const latencyMs = Date.now() - start;
-      logger.error("cloud API network error", {
+      logger.error(`cloud API network error (${label})`, {
         message: err.message,
         latencyMs,
         attempt,
@@ -131,7 +132,47 @@ export async function optimizeViaApi({ goal, mode }) {
     }
   }
 
-  throw lastError ?? new ApiClientError("Failed to reach cloud API");
+  throw lastError ?? new ApiClientError(`Failed to reach cloud API (${label})`);
+}
+
+/**
+ * POST /optimize on the cloud API.
+ */
+export async function optimizeViaApi({ goal, mode }) {
+  return postToCloudApi(
+    "/optimize",
+    { goal, mode: mode ?? "standard" },
+    {
+      label: "optimize",
+      extract(data) {
+        if (!data.success || !data.result) {
+          throw new ApiClientError(
+            data.error || "API returned success=false or missing result",
+            { body: data }
+          );
+        }
+        return data.result;
+      },
+    }
+  );
+}
+
+/**
+ * POST /plan on the cloud API.
+ */
+export async function planViaApi({ goal }) {
+  return postToCloudApi("/plan", { goal }, {
+    label: "plan",
+    extract(data) {
+      if (!data.success || !data.plan) {
+        throw new ApiClientError(
+          data.error || "API returned success=false or missing plan",
+          { body: data }
+        );
+      }
+      return data.plan;
+    },
+  });
 }
 
 /**
